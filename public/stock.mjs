@@ -1,5 +1,5 @@
 import { analyze, backtest, indicators, group, patterns, risk, strategies, dca } from '/analysis.mjs';
-import { $, $$, main, esc, fmt, pct, tag, api, load, table, money, isTW, cost, day } from '/util.mjs';
+import { PUBLIC, $, $$, main, esc, fmt, pct, tag, api, load, table, money, isTW, cost, day } from '/util.mjs';
 import { drawChart } from '/chart.mjs';
 export let redraw = null;
 let tab = 'chart';
@@ -8,7 +8,7 @@ export async function stock(sym, ok) {
   sym ||= load.get('last', '2330.TW'); main.innerHTML = '<p class="mut">正在抓五年股價並計算…</p>';
   const d = await api('/api/stock?symbol=' + encodeURIComponent(sym)); if (!ok()) return; load.set('last', sym);
   const { bars } = d, b = bars.at(-1), a = analyze(bars, d.bench), s = a.s, i = d.info, tradable = !/^\^|=X$/.test(d.symbol), watch = () => load.get('watch', []);
-  const tabs = [['chart', '走勢'], ...(tradable ? [['co', '公司'], ['chip', isTW(d.symbol) ? '籌碼新聞' : '新聞']] : []), ['test', '回測'], ...(tradable ? [['size', '買多少'], ['ai', 'AI 總評']] : [])]; if (!tabs.some(t => t[0] === tab)) tab = 'chart';
+  const tabs = [['chart', '走勢'], ...(tradable ? [['co', '公司'], ['chip', isTW(d.symbol) ? '籌碼新聞' : '新聞']] : []), ['test', '回測'], ...(tradable ? [['size', '買多少'], ...(PUBLIC ? [] : [['ai', 'AI 總評']])] : [])]; if (!tabs.some(t => t[0] === tab)) tab = 'chart';
   main.innerHTML = `<div class="row sp"><div><h1>${esc(d.name)} <small>${esc(d.symbol)}${i?.ind ? '・' + esc(i.ind) : ''}</small></h1><div class="row num"><span class="big">${fmt(b.c)}</span><span>${bars.length > 1 ? pct(100 * (b.c / bars.at(-2).c - 1)) : ''}</span>${s ? `<b>${s.total} 分 ${tag(s.total)}</b>` : ''}<small>${esc(d.currency)}・${b.d}</small></div></div>${tradable ? '<div class="row"><button class="btn" id="cmp">加入比較</button><button class="btn" id="star"></button></div>' : ''}</div>
   <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button role="tab" data-t="${k}">${t}</button>`).join('')}</div><div id="pane"></div>`;
   let det; const detail = () => det ??= api('/api/detail?symbol=' + encodeURIComponent(d.symbol)).catch(e => { det = null; throw e; });

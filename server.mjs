@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { analyze, patterns, risk } from './public/analysis.mjs';
 
+// 放在雲端主機（Render）時為公開模式：關閉 AI、對外連線、限制請求量
+const PUBLIC = !!process.env.RENDER, hits = new Map();
+if (PUBLIC) setInterval(() => hits.clear(), 60_000).unref();
 const PORT = +process.env.PORT || 4321, ROOT = path.join(import.meta.dirname, 'public');
 const UA = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36', accept: 'application/json,text/plain,*/*' }, MIN = 60_000;
 
@@ -267,13 +270,20 @@ async function body(req, max) {
 http.createServer(async (req, res) => {
   const send = (code, o) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(o)); };
   try {
-    // 只接受本機網址，擋掉其他網站偷偷呼叫
-    const hosts = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
-    if (!hosts.includes(req.headers.host) || (req.headers.origin && !hosts.includes(req.headers.origin.replace('http://', '')))) return send(403, { error: '拒絕存取' });
+    if (req.url === '/healthz') return send(200, { ok: true });
+    // 只接受自己的網址，擋掉其他網站偷偷呼叫
+    const hosts = PUBLIC ? [process.env.RENDER_EXTERNAL_HOSTNAME] : [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
+    if (!hosts.includes(req.headers.host) || (req.headers.origin && !hosts.includes(req.headers.origin.replace(/^https?:\/\//, '')))) return send(403, { error: '拒絕存取' });
     const u = new URL(req.url, 'http://localhost'), p = u.pathname, q = k => u.searchParams.get(k) || '';
     if (p === '/' || /^\/[a-z]+\.mjs$/.test(p)) {
-      const f = await readFile(path.join(ROOT, p === '/' ? 'index.html' : p.slice(1))).catch(() => null); if (!f) return send(404, { error: '找不到' });
+      let f = await readFile(path.join(ROOT, p === '/' ? 'index.html' : p.slice(1))).catch(() => null); if (!f) return send(404, { error: '找不到' });
+      if (PUBLIC && p === '/') f = f.toString().replace('<html ', '<html data-public ');
       res.writeHead(200, { 'content-type': (p === '/' ? 'text/html' : 'text/javascript') + '; charset=utf-8', 'cache-control': 'no-cache' }); return res.end(f);
+    }
+    if (PUBLIC) {
+      const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim(), n = (hits.get(ip) || 0) + 1; hits.set(ip, n);
+      if (n > 150) return send(429, { error: '請求太頻繁，請等一分鐘再試' });
+      if (p === '/api/vision' || p === '/api/ai') return send(403, { error: '公開網站沒有開放 AI 功能' });
     }
     const m = q('m') === 'us' ? 'us' : 'tw', sym = q('symbol').toUpperCase(), good = x => /^[\w.^=-]{1,15}$/.test(x);
     if (p === '/api/market') return send(200, await market(m));
@@ -306,4 +316,4 @@ http.createServer(async (req, res) => {
     }
     send(404, { error: '找不到' });
   } catch (e) { if (!res.headersSent) send(e.code === 404 || e.code === 413 ? e.code : 502, { error: e.name === 'TimeoutError' ? '資料來源逾時，請再試一次' : e.message }); }
-}).listen(PORT, '127.0.0.1', () => { console.log(`股票看板 http://localhost:${PORT}`); market('tw').then(() => market('us')).catch(() => {}); }); // 開機先預載
+}).listen(PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => { console.log(`股票看板 http://localhost:${PORT}`); market('tw').then(() => market('us')).catch(() => {}); }); // 開機先預載

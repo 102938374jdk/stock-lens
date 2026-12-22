@@ -1,9 +1,10 @@
-import { $, $$, main, esc, api, load } from '/util.mjs';
+import { PUBLIC, $, $$, main, esc, api, load } from '/util.mjs';
 import { market, screen } from '/home.mjs';
 import * as S from '/stock.mjs';
 import * as M from '/mine.mjs';
 import { image } from '/image.mjs';
 const { checkAlerts } = M, VIEWS = { market, screen, stock: S.stock, compare: M.compare, mine: M.mine, image, terms: M.terms };
+if (PUBLIC) { delete VIEWS.image; $('[data-v=image]').remove(); }
 let token = 0;
 function go(v, arg) { const h = '#' + v + (arg ? '/' + encodeURIComponent(arg) : ''); location.hash === h ? route() : location.hash = h; }
 async function route() {

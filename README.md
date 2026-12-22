@@ -10,6 +10,12 @@
 
 「看圖」和「AI 總評」需要電腦上已安裝並登入 [Claude Code](https://claude.com/claude-code)，會使用你自己的額度；其他功能不需要。
 
+## 放上網（Render 免費主機）
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/102938374jdk/stock-lens)
+
+公開網站會自動關閉「看圖」和「AI 總評」，避免陌生人用掉你的額度。免費主機閒置後會休眠，下次開啟要等一下。
+
 ## 功能
 
 - **大盤**：台美股指數、產業熱力圖、排行榜、恐慌指數、三大法人動向
