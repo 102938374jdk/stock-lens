@@ -47,7 +47,7 @@ export async function screen(style, ok) {
     try {
       const r = await api(`/api/screen?m=${m}&style=${style}` + (style === 'custom' ? '&' + new URLSearchParams(c) : '')); if (!ok()) return;
       load.set('inds' + m, r.inds); const sel = $('#cf select'); if (sel && sel.options.length < 2) for (const x of r.inds) sel.add(new Option(x, x));
-      $('#res').innerHTML = !r.rows.length ? '<p>沒有股票符合，放寬一兩個條件再試。</p>' : `<p class="mut">${us ? '美股市值前 ' : ''}${r.total} 檔中有 ${r.passed} 檔符合且日成交超過 5 千萬${us ? '美元' : ''}，以下是成交最熱絡的 ${r.analyzed} 檔，按走勢分數排序。</p>` + table(['股票', '走勢分數', '股價', '漲跌', '近 60 日', G, '本益比', '殖利率', '淨值比', '波動'], r.rows.map(x => [`${stockBtn(x)}<br><small>${esc(x.ind || '')}</small>`, `<b>${x.score}</b> ${tag(x.score)}`, fmt(x.close), pct(x.pct), pct(x.ret60, 1), pct(x.yoy, 0), fmt(x.pe, 1), x.dy == null ? '–' : x.dy.toFixed(1) + '%', fmt(x.pb, 1), x.vol.toFixed(0) + '%']));
+      $('#res').innerHTML = !r.rows.length ? '<p>沒有股票符合，放寬一兩個條件再試。</p>' : `<p class="mut">${us ? '美股市值前 ' : ''}${r.total} 檔中有 ${r.passed} 檔符合且日成交超過 5 千萬${us ? '美元' : ''}，以下是成交最熱絡的 ${r.analyzed} 檔，按走勢分數排序。${r.actual ? '成長欄是最近一季實際獲利年增，不是分析師預估。' : ''}</p>` + table(['股票', '走勢分數', '股價', '漲跌', '近 60 日', G, '本益比', '殖利率', '淨值比', '波動'].map(h => h === G && r.actual ? '獲利年增' : h), r.rows.map(x => [`${stockBtn(x)}<br><small>${esc(x.ind || '')}</small>`, `<b>${x.score}</b> ${tag(x.score)}`, fmt(x.close), pct(x.pct), pct(x.ret60, 1), pct(x.yoy, 0), fmt(x.pe, 1), x.dy == null ? '–' : x.dy.toFixed(1) + '%', fmt(x.pb, 1), x.vol.toFixed(0) + '%']));
     } catch (e) { if (ok()) $('#res').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   };
   if (style !== 'custom') return run();

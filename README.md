@@ -14,6 +14,8 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/102938374jdk/stock-lens)
 
+目前的公開網站：https://stock-lens-fvlb.onrender.com
+
 公開網站會自動關閉「看圖」和「AI 總評」，避免陌生人用掉你的額度。免費主機閒置後會休眠，下次開啟要等一下。
 
 ## 功能

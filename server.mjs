@@ -19,7 +19,7 @@ function cached(key, ttl, fn) {
   if (e && Date.now() - e.t < ttl) return e.p;
   const p = fn().catch(err => { if (e) { store.set(key, e); return e.p; } store.delete(key); throw err; });
   store.set(key, { t: Date.now(), p });
-  if (store.size > 400) store.delete(store.keys().next().value);
+  if (store.size > 700) store.delete(store.keys().next().value);
   return p;
 }
 async function getJson(u) {
@@ -85,10 +85,13 @@ async function pool(items, n, fn) {
   return out;
 }
 // ---- Yahoo 報價與財報（需要 cookie＋crumb）----
+let blocked = 0; // 雲端主機常被擋：失敗後 30 分鐘內直接走備援，不重複等待
 const session = () => cached('yses', 30 * MIN, async () => {
+  if (process.env.NO_CRUMB || Date.now() - blocked < 30 * MIN) throw new Error('Yahoo 暫時不給財報資料');
   const a = await fetch('https://fc.yahoo.com/', { headers: UA, signal: AbortSignal.timeout(15_000) }), cookie = a.headers.getSetCookie().map(x => x.split(';')[0]).join('; ');
   const r = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', { headers: { ...UA, cookie }, signal: AbortSignal.timeout(15_000) }), crumb = await r.text();
-  if (!r.ok || !crumb || crumb.length > 40) throw new Error('Yahoo 暫時不給財報資料'); return { cookie, crumb };
+  if (!r.ok || !crumb || crumb.length > 40) blocked = Date.now();
+  if (blocked && Date.now() - blocked < 30 * MIN) throw new Error('Yahoo 暫時不給財報資料'); return { cookie, crumb };
 });
 async function yget(p, again = true) {
   const { cookie, crumb } = await session(), r = await fetch(`https://query1.finance.yahoo.com/${p}&crumb=${encodeURIComponent(crumb)}`, { headers: { ...UA, cookie }, signal: AbortSignal.timeout(20_000) });
@@ -96,6 +99,23 @@ async function yget(p, again = true) {
   if (!r.ok) throw new Error(`Yahoo 回應 ${r.status}`); return r.json();
 }
 const quotes = async syms => (await yget('v7/finance/quote?symbols=' + syms.map(encodeURIComponent).join(','))).quoteResponse?.result || [];
+// 備援報價：不需要憑證
+async function spark(syms) {
+  const g = []; for (let i = 0; i < syms.length; i += 20) g.push(syms.slice(i, i + 20));
+  return (await Promise.all(g.map(l => getJson('https://query1.finance.yahoo.com/v7/finance/spark?range=1d&interval=1d&symbols=' + l.map(encodeURIComponent).join(','))))).flatMap(j => j.spark?.result || []).map(x => x.response?.[0]?.meta).filter(Boolean);
+}
+// 備援財報：用公開的財報時間序列自己算，市值取自 Nasdaq
+const TS = ['trailingNetIncome', 'trailingGrossProfit', 'trailingFreeCashFlow', 'trailingCashDividendsPaid', 'trailingTotalRevenue', 'trailingOperatingRevenue', 'quarterlyNetIncome', 'quarterlyStockholdersEquity', 'quarterlyTotalDebt', 'quarterlyTotalRevenue', 'quarterlyOperatingRevenue'];
+const finTS = (symbol, cap = null) => cached('t:' + symbol, 720 * MIN, async () => {
+  const n = Math.floor(Date.now() / 1000), j = await getJson(`https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?type=${TS.join(',')}&period1=${n - 86400 * 560}&period2=${n}`), o = {};
+  for (const x of j.timeseries?.result || []) { const k = x.meta?.type?.[0]; o[k] = (x[k] || []).filter(Boolean).map(v => ({ d: v.asOfDate, v: v.reportedValue?.raw, c: v.currencyCode })).filter(v => typeof v.v === 'number'); }
+  const pick = (...k) => k.map(x => o[x]).find(a => a?.length) || [], last = a => a.at(-1)?.v ?? null, ratio = (a, b) => a != null && b > 0 ? a / b : null;
+  // 年增：找日期相差約一年的同一季；去年同季虧損就不算
+  const yoy = a => { const z = a.at(-1), p = z && a.find(x => Math.abs((Date.parse(z.d) - Date.parse(x.d)) / 864e5 - 365) < 20); return p?.v > 0 ? 100 * (z.v / p.v - 1) : null; }, pc = x => x == null ? null : 100 * x;
+  const ni = last(pick('trailingNetIncome')), eq = last(pick('quarterlyStockholdersEquity')), rev = last(pick('trailingTotalRevenue', 'trailingOperatingRevenue')), div = last(pick('trailingCashDividendsPaid')), usd = pick('trailingNetIncome').at(-1)?.c === 'USD' && cap > 0;
+  return { pe: usd ? ratio(cap, ni) : null, fpe: null, pb: usd ? ratio(cap, eq) : null, dy: usd && ni != null ? 100 * Math.abs(div || 0) / cap : null, cap, beta: null, roe: pc(ratio(ni, eq)), gross: pc(ratio(last(pick('trailingGrossProfit')), rev)), net: pc(ratio(ni, rev)), debt: pc(ratio(last(pick('quarterlyTotalDebt')), eq)),
+    rev: yoy(pick('quarterlyTotalRevenue', 'quarterlyOperatingRevenue')), eps: yoy(pick('quarterlyNetIncome')), fcf: last(pick('trailingFreeCashFlow')), target: null, analysts: null, earn: null };
+});
 const fin = symbol => cached('f:' + symbol, 60 * MIN, async () => {
   const j = await yget(`v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=financialData,defaultKeyStatistics,calendarEvents,summaryDetail`), r = j.quoteSummary?.result?.[0] || {};
   const F = r.financialData || {}, K = r.defaultKeyStatistics || {}, D = r.summaryDetail || {}, v = x => typeof x?.raw === 'number' ? x.raw : null, p = x => v(x) == null ? null : 100 * v(x);
@@ -119,10 +139,14 @@ const usAll = () => cached('us', 30 * MIN, async () => {
 });
 // 市值前 500 大，補上本益比等數字供選股
 const usBig = () => cached('usb', 60 * MIN, async () => {
-  const top = (await usAll()).filter(x => x.cap > 0).sort((a, b) => b.cap - a.cap).slice(0, 500), g = [];
+  let top = (await usAll()).filter(x => x.cap > 0).sort((a, b) => b.cap - a.cap).slice(0, 500); const g = [];
   for (let i = 0; i < top.length; i += 100) g.push(top.slice(i, i + 100).map(x => x.symbol));
   const q = new Map((await pool(g, 3, quotes)).flat().filter(Boolean).map(x => [x.symbol, x]));
-  if (!q.size) throw new Error('美股本益比資料暫時抓不到');
+  if (!q.size) {
+    top = top.slice(0, 200); const f = await pool(top, 8, x => finTS(x.symbol, x.cap));
+    if (f.filter(Boolean).length < 50) throw new Error('美股本益比資料暫時抓不到');
+    return top.map((x, i) => ({ ...x, pe: f[i]?.pe ?? null, pb: f[i]?.pb ?? null, dy: f[i]?.dy ?? null, yoy: f[i]?.eps ?? null, actual: true }));
+  }
   return top.map(x => { const y = q.get(x.symbol) || {}, e = y.epsTrailingTwelveMonths, same = !y.financialCurrency || y.financialCurrency === y.currency;
     return { ...x, pe: num(y.trailingPE), pb: same ? num(y.priceToBook) : null, dy: num(y.dividendYield) ?? (y.symbol ? 0 : null), yoy: e > 0 && y.epsForward != null && same ? 100 * (y.epsForward / e - 1) : null }; });
 });
@@ -159,7 +183,7 @@ async function infoOf(s) {
 async function detail(s) {
   const info = await infoOf(s), tw = /\.TWO?$/.test(s), code = s.split('.')[0], ok = p => p.catch(() => null), stock = !/^\^|=X$/.test(s);
   const nq = !info ? s : tw ? `${info.name} ${code}` : ZH[s] ? `${ZH[s].replace(/ (ADR|[A-C])$/, '')} 美股` : `${s} 美股`;
-  const [f, i, g, n] = await Promise.all([stock ? ok(fin(s)) : null, tw ? ok(insti()) : null, tw ? ok(margin()) : null, stock ? ok(news(nq)) : null]);
+  const [f, i, g, n] = await Promise.all([stock ? ok(fin(s).catch(() => finTS(s, info?.cap))) : null, tw ? ok(insti()) : null, tw ? ok(margin()) : null, stock ? ok(news(nq)) : null]);
   return { fin: f, insti: i?.get(code) || null, margin: g?.get(code) || null, news: n };
 }
 
@@ -178,7 +202,7 @@ const screen = (m, style, c) => cached('s:' + m + style + JSON.stringify(c), 10 
     return { ...x, close: bars.at(-1).c, asof: bars.at(-1).d, pct: 100 * (bars.at(-1).c / bars.at(-2).c - 1), score: a.s.total, ret60: a.s.ret60, vol: a.s.vol };
   })).filter(Boolean).sort((a, b) => b.score - a.score);
   if (pick.length && !rows.length) throw new Error('股價來源暫時沒有回應，請稍後再試');
-  return { total: stocks.length, passed: pass.length, analyzed: rows.length, inds: [...new Set(stocks.map(x => x.ind).filter(Boolean))].sort(), rows };
+  return { actual: !!stocks[0]?.actual, total: stocks.length, passed: pass.length, analyzed: rows.length, inds: [...new Set(stocks.map(x => x.ind).filter(Boolean))].sort(), rows };
 });
 
 const IDX = { tw: [['^TWII', '台股加權'], ['0050.TW', '元大台灣50（0050）'], ['TWD=X', '美元兌台幣'], ['^GSPC', '美股 S&P 500'], ['^IXIC', '那斯達克'], ['^SOX', '費城半導體']],
@@ -295,7 +319,7 @@ http.createServer(async (req, res) => {
     if (p === '/api/detail') return good(sym) ? send(200, await detail(sym)) : send(400, { error: '代號格式不對' });
     if (p === '/api/quotes') {
       const l = [...new Set(q('symbols').toUpperCase().split(',').filter(good))].sort().slice(0, 50); if (!l.length) return send(200, []);
-      return send(200, await cached('q:' + l, MIN / 2, async () => (await quotes(l)).map(x => ({ symbol: x.symbol, price: x.regularMarketPrice, pct: x.regularMarketChangePercent, currency: x.currency, time: x.regularMarketTime }))));
+      return send(200, await cached('q:' + l, MIN / 2, async () => (await quotes(l).catch(() => spark(l))).map(x => ({ symbol: x.symbol, price: x.regularMarketPrice, pct: x.regularMarketChangePercent, currency: x.currency, time: x.regularMarketTime }))));
     }
     if (p === '/api/stock') {
       const s = sym; if (!good(s)) return send(400, { error: '代號格式不對' });
@@ -316,4 +340,4 @@ http.createServer(async (req, res) => {
     }
     send(404, { error: '找不到' });
   } catch (e) { if (!res.headersSent) send(e.code === 404 || e.code === 413 ? e.code : 502, { error: e.name === 'TimeoutError' ? '資料來源逾時，請再試一次' : e.message }); }
-}).listen(PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => { console.log(`股票看板 http://localhost:${PORT}`); market('tw').then(() => market('us')).catch(() => {}); }); // 開機先預載
+}).listen(PORT, PUBLIC ? '0.0.0.0' : '127.0.0.1', () => { console.log(`股票看板 http://localhost:${PORT}`); market('tw').then(() => market('us')).then(() => usBig()).catch(() => {}); }); // 開機先預載
