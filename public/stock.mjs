@@ -1,5 +1,6 @@
 import { analyze, backtest, indicators, group, patterns, risk, strategies, dca } from '/analysis.mjs';
 import { PUBLIC, $, $$, main, esc, fmt, pct, tag, api, load, table, money, isTW, cost, day } from '/util.mjs';
+import { conf, askAI, aiPanel, prompt } from '/ai.mjs';
 import { drawChart } from '/chart.mjs';
 export let redraw = null;
 let tab = 'chart';
@@ -8,7 +9,7 @@ export async function stock(sym, ok) {
   sym ||= load.get('last', '2330.TW'); main.innerHTML = '<p class="mut">正在抓五年股價並計算…</p>';
   const d = await api('/api/stock?symbol=' + encodeURIComponent(sym)); if (!ok()) return; load.set('last', sym);
   const { bars } = d, b = bars.at(-1), a = analyze(bars, d.bench), s = a.s, i = d.info, tradable = !/^\^|=X$/.test(d.symbol), watch = () => load.get('watch', []);
-  const tabs = [['chart', '走勢'], ...(tradable ? [['co', '公司'], ['chip', isTW(d.symbol) ? '籌碼新聞' : '新聞']] : []), ['test', '回測'], ...(tradable ? [['size', '買多少'], ...(PUBLIC ? [] : [['ai', 'AI 總評']])] : [])]; if (!tabs.some(t => t[0] === tab)) tab = 'chart';
+  const tabs = [['chart', '走勢'], ...(tradable ? [['co', '公司'], ['chip', isTW(d.symbol) ? '籌碼新聞' : '新聞']] : []), ['test', '回測'], ...(tradable ? [['size', '買多少'], ['ai', 'AI 總評']] : [])]; if (!tabs.some(t => t[0] === tab)) tab = 'chart';
   main.innerHTML = `<div class="row sp"><div><h1>${esc(d.name)} <small>${esc(d.symbol)}${i?.ind ? '・' + esc(i.ind) : ''}</small></h1><div class="row num"><span class="big">${fmt(b.c)}</span><span>${bars.length > 1 ? pct(100 * (b.c / bars.at(-2).c - 1)) : ''}</span>${s ? `<b>${s.total} 分 ${tag(s.total)}</b>` : ''}<small>${esc(d.currency)}・${b.d}</small></div></div>${tradable ? '<div class="row"><button class="btn" id="cmp">加入比較</button><button class="btn" id="star"></button></div>' : ''}</div>
   <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<button role="tab" data-t="${k}">${t}</button>`).join('')}</div><div id="pane"></div>`;
   let det; const detail = () => det ??= api('/api/detail?symbol=' + encodeURIComponent(d.symbol)).catch(e => { det = null; throw e; });
@@ -46,7 +47,7 @@ export async function stock(sym, ok) {
     const H = hasF ? [['股東報酬率 ROE', per(f.roe), f.roe == null ? null : f.roe >= 15, '15% 以上算優秀：每 100 元股東資金一年賺多少'], ['淨利率', per(f.net), f.net == null ? null : f.net >= 10, '10% 以上：賣 100 元真正留下多少'], ['負債權益比', per(f.debt, 0), bank || f.debt == null ? null : f.debt <= 100, bank ? '金融業本來就高，不適用' : '100% 以下：借的錢沒有超過自有資金'], ['最近一季營收年增', per(f.rev), f.rev == null ? null : f.rev > 0, '大於 0：生意有在變大'], ['最近一季獲利年增', per(f.eps), f.eps == null ? null : f.eps > 0, '大於 0：賺的錢有變多'], ['自由現金流', money(f.fcf), bank || f.fcf == null ? null : f.fcf > 0, bank ? '金融業不適用' : '大於 0：扣掉投資後還有現金進來']] : [], okN = H.filter(h => h[2]).length, all = H.filter(h => h[2] != null).length;
     const up = f?.target ? 100 * (f.target / b.c - 1) : null, by = {}; for (const x of d.divs) (by[x.d.slice(0, 4)] ??= []).push(x.amt);
     el.innerHTML = `<div class="grid g2"><div class="card"><h2>公司體質</h2>${H.length ? `<p>${all} 項中有 ${okN} 項過關。</p>${H.map(([k, v, g, w]) => `<div class="item"><span>${mark(g)}</span><span>${k}</span><b class="num">${v}</b><small>${w}</small></div>`).join('')}` : `<p>${i?.etf || /^00/.test(d.symbol) ? 'ETF 是一籃子股票，沒有單一公司的財報。' : '財報資料暫時抓不到。'}</p>`}</div>
-    <div><div class="card"><h2>現在貴不貴</h2><table>${[['本益比', pe == null ? '–（虧損或無資料）' : fmt(pe, 1)], ['預估本益比', fmt(f?.fpe, 1)], ['股價淨值比', fmt(pb, 2)], ['殖利率', per(dy, 2)], ['市值', money(f?.cap, d.currency)], ...(i?.yoy != null && tw ? [[`${+i.revMonth.slice(-2)} 月營收年增`, pct(i.yoy, 1)], ['今年累計營收年增', pct(i.cum, 1)]] : []), ...(f?.earn ? [['下次財報日（預估）', f.earn]] : [])].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>${up != null && f.analysts ? `<p style="margin-top:12px">${f.analysts} 位分析師平均目標價 ${fmt(f.target)}，比現價${up >= 0 ? '高' : '低'} ${Math.abs(up).toFixed(0)}%。</p><small>分析師整體習慣偏樂觀，當參考就好。</small>` : ''}</div>
+    <div><div class="card"><h2>現在貴不貴</h2><table>${[['本益比', pe == null ? '–（虧損或無資料）' : fmt(pe, 1)], ['預估本益比', fmt(f?.fpe, 1)], ['股價淨值比', fmt(pb, 2)], ['殖利率', per(dy, 2)], ['市值', money(f?.cap, d.currency)], ...(i?.yoy != null && tw ? [[`${+i.revMonth.slice(-2)} 月營收年增`, pct(i.yoy, 1)], ['今年累計營收年增', pct(i.cum, 1)]] : []), ...(f?.earn ? [[`下次財報日（${f.earnNote || '預估'}）`, f.earn]] : [])].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>${up != null ? `<p style="margin-top:12px">${f.analysts ? f.analysts + ' 位' : ''}分析師平均目標價 ${fmt(f.target)}，比現價${up >= 0 ? '高' : '低'} ${Math.abs(up).toFixed(0)}%。</p>${f.low && f.high ? `<p>最低 ${fmt(f.low)}${f.median ? `，中位數 ${fmt(f.median)}` : ''}，最高 ${fmt(f.high)}。</p>` : ''}<small>分析師整體習慣偏樂觀，當參考就好。${f.targetSrc ? `來源：${esc(f.targetSrc)}${f.targetDate ? '，' + esc(f.targetDate) : ''}。` : ''}</small>` : i?.etf || /^00/.test(d.symbol) ? '' : '<p style="margin-top:12px">查不到分析師目標價，可能沒有分析師追蹤這檔。</p>'}</div>
     <div class="card" style="margin-top:16px"><h2>歷年股息</h2>${d.divs.length ? table(['年度', '次數', '每股合計'], Object.entries(by).reverse().map(([y, x]) => [y, x.length, fmt(x.reduce((p, q) => p + q, 0), 2) + ' ' + esc(d.currency)])) + `<small>近五年，依除息日計算，頭尾年度可能不完整。最近一次除息 ${d.divs.at(-1).d}。</small>` : '<p>近五年沒有配息紀錄。</p>'}</div></div></div>`;
   }
 
@@ -83,10 +84,12 @@ export async function stock(sym, ok) {
   }
 
   function paneAi(el, live) {
-    el.innerHTML = `<div class="card" style="margin-top:16px"><h2>AI 總評</h2><p>把走勢、財報、籌碼、新聞標題一次交給 Claude，整理成正反兩面。會用到你的訂閱額度，約需 30 秒。</p><button class="btn main" id="go">開始分析</button><div id="air"></div></div>`;
+    el.innerHTML = `${PUBLIC ? '<div id="myai"></div>' : ''}<div class="card" style="margin-top:16px"><h2>AI 總評</h2><p>把走勢、財報、籌碼、新聞標題一次交給${PUBLIC ? '你的 AI' : ' Claude'}，整理成正反兩面。會用到你的${PUBLIC ? '' : '訂閱'}額度，約需 30 秒。</p><button class="btn main" id="go">開始分析</button><div id="air"></div></div>`;
+    if (PUBLIC) { const sync = () => { const g = $('#go'); if (g) g.disabled = !conf(); }; aiPanel($('#myai'), async () => (await prompt(d.symbol)).text, false, sync); sync(); }
+    const mine = async () => { const { text, schema } = await prompt(d.symbol); return askAI(text, schema); };
     $('#go').onclick = async () => {
       $('#go').disabled = true; $('#air').innerHTML = '<p class="mut" style="margin-top:12px">分析中…</p>'; const li = x => `<ul>${x.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
-      try { const r = await api('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ symbol: d.symbol }) }); if (live() && $('#air')) { $('#go').remove(); $('#air').innerHTML = `<p style="font-size:18px">${esc(r.summary)}</p><div class="grid g2"><div><h2 class="up">▲ 支持的理由</h2>${li(r.bull)}</div><div><h2 class="down">▼ 反對的理由</h2>${li(r.bear)}</div></div><h2>接下來看什麼</h2>${li(r.watch)}<h2>適合誰</h2><p>${esc(r.fit)}</p><small>AI 可能看錯或漏掉重要資訊，下決定前請自己查證。</small>`; } }
+      try { const r = await (PUBLIC ? mine() : api('/api/ai', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ symbol: d.symbol }) })); if (live() && $('#air')) { $('#go').remove(); $('#air').innerHTML = `<p style="font-size:18px">${esc(r.summary)}</p><div class="grid g2"><div><h2 class="up">▲ 支持的理由</h2>${li(r.bull)}</div><div><h2 class="down">▼ 反對的理由</h2>${li(r.bear)}</div></div><h2>接下來看什麼</h2>${li(r.watch)}<h2>適合誰</h2><p>${esc(r.fit)}</p><small>AI 可能看錯或漏掉重要資訊，下決定前請自己查證。</small>`; } }
       catch (e) { if (live() && $('#air')) { $('#go').disabled = false; $('#air').innerHTML = `<p class="err">${esc(e.message)}</p>`; } }
     };
   }

@@ -8,7 +8,7 @@
 2. Windows 雙擊 `啟動.bat`；其他系統執行 `node server.mjs`
 3. 開啟 http://localhost:4321
 
-「看圖」和「AI 總評」需要電腦上已安裝並登入 [Claude Code](https://claude.com/claude-code)，會使用你自己的額度；其他功能不需要。
+在自己電腦執行時，「看圖」和「AI 總評」需要電腦上已安裝並登入 [Claude Code](https://claude.com/claude-code)，會使用你自己的額度；其他功能不需要。
 
 ## 放上網（Render 免費主機）
 
@@ -16,7 +16,7 @@
 
 目前的公開網站：https://stock-lens-fvlb.onrender.com
 
-公開網站會自動關閉「看圖」和「AI 總評」，避免陌生人用掉你的額度。免費主機閒置後會休眠，下次開啟要等一下。
+在公開網站上，「看圖」和「AI 總評」由每位訪客連接自己的 AI（Gemini、Claude 或 ChatGPT 的 API 金鑰）。金鑰只存在訪客的瀏覽器，直接送到 AI 公司，不經過網站伺服器。沒有金鑰也能把整理好的資料複製到平常用的 AI。免費主機閒置後會休眠，下次開啟要等一下。
 
 ## 功能
 
@@ -36,4 +36,4 @@
 
 ## 注意
 
-資料來自證交所、櫃買中心、Nasdaq、Yahoo Finance、Google 新聞，可能延遲，使用時請遵守各來源的條款。分數只整理過去的價量，不能預測未來，也不是投資建議。
+資料來自證交所、櫃買中心、Nasdaq、Yahoo Finance、鉅亨網、StockAnalysis、Google 新聞，可能延遲，使用時請遵守各來源的條款。分數只整理過去的價量，不能預測未來，也不是投資建議。
